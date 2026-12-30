@@ -1,0 +1,123 @@
+# CuRB on Cityscapes -> ACDC / Dark Zurich with SegFormer.
+# Lines marked CHECK hold values that this release does not fix. Set them to the values of your run.
+
+task: semseg                  # semseg, or binary for salient object detection
+num_classes: 19
+ignore_index: 255
+seed: 0
+workers: 8
+
+source:                       # clean labelled source set D_s
+  images: /data/cityscapes/leftImg8bit/train/*/*_leftImg8bit.png
+  labels: /data/cityscapes/gtFine/train/*/*_gtFine_labelTrainIds.png
+  image_suffix: _leftImg8bit.png
+  label_suffix: _gtFine_labelTrainIds.png
+
+pool:                         # candidate regions: four families x eight severity bins
+  root: /data/curb/cityscapes_pool
+  families: [low_light, backlight, fog, rain]
+  n_sev: 8
+  n_draws: 2                  # stochastic draws per source image
+  n_z: 4                      # regeneration draws after a twin fails the gate
+
+generator:                    # Stable Diffusion 2.1 image-to-image with depth and Canny ControlNets
+  # CHECK: replace this block with the generation configuration used for the paper
+  # (model versions, prompts, and the strength variable of each family with its eight values).
+  # Model entries are hub IDs or local paths.
+  base_model: stabilityai/stable-diffusion-2-1-base
+  controlnet_depth: thibaud/controlnet-sd21-depth-diffusers
+  controlnet_canny: thibaud/controlnet-sd21-canny-diffusers
+  depth_model: Intel/dpt-hybrid-midas
+  size: [1024, 512]           # W, H of the generated twin
+  steps: 30
+  guidance_scale: 7.5
+  control_scale: [1.0, 1.0]   # depth, Canny
+  canny: [100, 200]
+  negative_prompt: "blurry, distorted, deformed, cartoon"
+  families:                   # strength: [value at s1, value at s8], eight uniformly spaced values
+    low_light: {prompt: "the same street scene at night, low light, dark", strength: [0.20, 0.70]}
+    backlight: {prompt: "the same street scene against strong backlight, sun glare, dark foreground", strength: [0.20, 0.70]}
+    fog:       {prompt: "the same street scene in dense fog, low visibility", strength: [0.20, 0.70]}
+    rain:      {prompt: "the same street scene in heavy rain, wet road, rain streaks", strength: [0.20, 0.70]}
+
+gate:                         # validity gate
+  features: dinov2_vitb14
+  size: [1022, 518]           # W, H fed to DINOv2, multiples of 14
+  radius: 2                   # CHECK: correspondence search radius in patches
+  band: 8                     # CHECK: boundary band in pixels at the gate size
+  percentile: 99
+  n_calib: 500                # CHECK: clean source pairs used to set the thresholds
+  center: true                # CHECK: subtract the image-wide feature mean before matching
+  thresholds: null            # gate.json of another dataset to reuse its thresholds, null to calibrate here
+
+model:
+  name: segformer             # Hugging Face SegFormer, or package.module:function for another host predictor
+  pretrained: nvidia/mit-b2   # CHECK: backbone of the host configuration
+  init: /ckpt/theta0.pth      # source checkpoint theta_0
+
+optim:                        # CHECK: host recipe (released ISSA SegFormer configuration)
+  name: adamw
+  lr: 0.00006
+  weight_decay: 0.01
+  power: 1.0
+  warmup: 1500
+  lr_mult: {}                 # parameter-name fragment -> multiplier, for example {decode_head: 10.0}
+  no_decay_1d: false          # true removes weight decay from biases and normalisation weights
+
+train:
+  steps: 40000                # CHECK: final-training schedule T of the host
+  batch_size: 4               # CHECK: clean/slot pairs per step (1:1 slot ratio)
+  crop: [1024, 512]           # CHECK: W, H
+  scale: [0.5, 2.0]           # CHECK: random scale range
+  b_sel: 5950                 # synthetic sample budget
+  lambda_s: 1.0
+  lambda_c: 0.5
+  lambda_b: 1.0
+  band: 5                     # CHECK: boundary band of B_y in pixels
+  kl_stop_grad: true          # CHECK: the clean prediction is the fixed target of the consistency term
+  log_every: 50
+  save_every: 2000
+
+probe:
+  horizon: 0.0125             # K / T = 1/80
+  lr_scale: 0.25              # probe learning rate / base learning rate
+  seed: 0                     # the one operational probe seed
+  split_seed: 0               # the one operational A|B partition
+  eval_size: [1024, 512]      # CHECK: W, H of held-out scoring
+  eval_batch: 8
+  eval_subset: null           # CHECK: optional cap on the number of held-out images
+  kappa: 0.5                  # diagnostic band threshold
+
+eval:
+  size: [2048, 1024]          # CHECK: inference size, predictions are compared at the label size
+  sets:
+    cityscapes_val:
+      images: /data/cityscapes/leftImg8bit/val/*/*_leftImg8bit.png
+      labels: /data/cityscapes/gtFine/val/*/*_gtFine_labelTrainIds.png
+      image_suffix: _leftImg8bit.png
+      label_suffix: _gtFine_labelTrainIds.png
+    acdc_fog:
+      images: /data/acdc/rgb_anon/fog/val/*/*_rgb_anon.png
+      labels: /data/acdc/gt/fog/val/*/*_gt_labelTrainIds.png
+      image_suffix: _rgb_anon.png
+      label_suffix: _gt_labelTrainIds.png
+    acdc_night:
+      images: /data/acdc/rgb_anon/night/val/*/*_rgb_anon.png
+      labels: /data/acdc/gt/night/val/*/*_gt_labelTrainIds.png
+      image_suffix: _rgb_anon.png
+      label_suffix: _gt_labelTrainIds.png
+    acdc_rain:
+      images: /data/acdc/rgb_anon/rain/val/*/*_rgb_anon.png
+      labels: /data/acdc/gt/rain/val/*/*_gt_labelTrainIds.png
+      image_suffix: _rgb_anon.png
+      label_suffix: _gt_labelTrainIds.png
+    acdc_snow:
+      images: /data/acdc/rgb_anon/snow/val/*/*_rgb_anon.png
+      labels: /data/acdc/gt/snow/val/*/*_gt_labelTrainIds.png
+      image_suffix: _rgb_anon.png
+      label_suffix: _gt_labelTrainIds.png
+    dark_zurich:
+      images: /data/dark_zurich/rgb_anon/val/night/*/*_rgb_anon.png
+      labels: /data/dark_zurich/gt/val/night/*/*_gt_labelTrainIds.png
+      image_suffix: _rgb_anon.png
+      label_suffix: _gt_labelTrainIds.png
