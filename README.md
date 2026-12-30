@@ -107,7 +107,7 @@ The test command reports mIoU for each split in `eval.sets`. Training also saves
 
 ### 6. Pretrained Models
 
-The template uses [MiT-B2](https://huggingface.co/nvidia/mit-b2) for SegFormer and [DINOv2-B/14](https://github.com/facebookresearch/dinov2#pretrained-models) for structural checks. The Cityscapes checkpoint and final CuRB weights are not included.
+The template uses [MiT-B2](https://huggingface.co/nvidia/mit-b2) for SegFormer and [DINOv2-B/14](https://github.com/facebookresearch/dinov2#pretrained-models) for structural checks.
 
 ## Related Works
 
